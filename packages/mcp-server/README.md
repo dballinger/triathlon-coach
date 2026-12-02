@@ -8,7 +8,7 @@ Tools available:
 
 - **get_athlete_settings** - Retrieve athlete profile including FTP, threshold HR, threshold pace, and zones for all configured sports
 - **get_planned_workouts** - List scheduled workouts/events from the calendar with parsed workout structures
-- **get_completed_activities** - List completed activities with summary metrics and zone distribution
+- **get_completed_activities** - List completed activities with summary metrics, zone distribution and optional notes and comments
 - **get_activity_intervals** - Drill into a single activity and return its per-interval breakdown (avg power/HR/pace/speed/cadence per detected interval)
 - **get_wellness** - Retrieve daily wellness and recovery data (resting HR, HRV, sleep, weight, subjective scores, CTL/ATL)
 - **create_workout** / **update_workout** / **delete_workout** - Manage scheduled workouts on the calendar
@@ -122,6 +122,7 @@ Lists completed activities within a date range.
 **Parameters**:
 - `start_date` (string, required): ISO-8601 format (e.g., "2025-11-01")
 - `end_date` (string, required): ISO-8601 format (e.g., "2025-12-06")
+- `include_comments` (boolean, optional): Set to `true` to read feedback entered in the activity's Notes/Comments section. Use a short date range because this makes an additional API request per activity.
 
 **Returns**: Array of activities (newest first) with:
 - Activity type, name, description
@@ -129,6 +130,8 @@ Lists completed activities within a date range.
 - Power and HR metrics
 - Training load (TSS, TRIMP)
 - Zone distribution
+
+When requested, `comments` contains up to 100 entries per activity from Intervals.icu, with the author, timestamp, message type, content and attachment details when available. An empty array means there are no visible comments. If a comment request fails, the activity still includes its metrics and reports the failure in `comments_error`.
 
 **Example**:
 ```typescript

@@ -96,6 +96,7 @@ async function intervalsApiRequest(
   const authString = `API_KEY:${INTERVALS_API_KEY}`;
   const authHeader = `Basic ${Buffer.from(authString).toString("base64")}`;
   const url = `${BASE_URL}${endpoint}`;
+  const logResponseBody = !endpoint.endsWith("/messages");
 
   log("Making API request", {
     url,
@@ -125,33 +126,35 @@ async function intervalsApiRequest(
     status: response.status,
     statusText: response.statusText,
     ok: response.ok,
-    headers: Object.fromEntries(response.headers.entries()),
+    headers: logResponseBody ? Object.fromEntries(response.headers.entries()) : undefined,
   });
 
   if (!response.ok) {
     const errorText = await response.text();
+    const errorDetails = logResponseBody ? errorText : "";
     log("API request failed", {
       url,
       method,
       status: response.status,
       statusText: response.statusText,
-      errorBody: errorText,
+      errorBody: errorDetails || undefined,
     });
     throw new Error(
-      `intervals.icu API request failed: ${response.status} ${response.statusText}. ${errorText}`
+      `intervals.icu API request failed: ${response.status} ${response.statusText}.${errorDetails ? ` ${errorDetails}` : ""}`
     );
   }
 
-  // Parse response body - first get the raw text to log it
   const responseText = await response.text();
 
-  log("Raw response body received", {
-    url,
-    method,
-    textLength: responseText.length,
-    textPreview: responseText.substring(0, 200),
-    fullText: responseText.length <= 200 ? responseText : undefined,
-  });
+  if (logResponseBody) {
+    log("Raw response body received", {
+      url,
+      method,
+      textLength: responseText.length,
+      textPreview: responseText.substring(0, 200),
+      fullText: responseText.length <= 200 ? responseText : undefined,
+    });
+  }
 
   // Now parse the text as JSON
   let data;
@@ -161,16 +164,16 @@ async function intervalsApiRequest(
       url,
       method,
       dataType: Array.isArray(data) ? "array" : typeof data,
-      dataValue: data,
+      dataValue: logResponseBody ? data : undefined,
     });
   } catch (parseError) {
     log("Failed to parse JSON response", {
       url,
       method,
-      responseText,
-      parseError: parseError instanceof Error ? parseError.message : String(parseError),
+      responseText: logResponseBody ? responseText : undefined,
+      parseError: logResponseBody ? String(parseError) : undefined,
     });
-    throw new Error(`Failed to parse response as JSON: ${responseText}`);
+    throw new Error(logResponseBody ? `Failed to parse response as JSON: ${responseText}` : "Failed to parse activity comments as JSON");
   }
 
   log("API request successful", {
@@ -178,7 +181,7 @@ async function intervalsApiRequest(
     method,
     dataType: Array.isArray(data) ? "array" : typeof data,
     dataLength: Array.isArray(data) ? data.length : undefined,
-    dataValue: typeof data === "number" ? data : undefined,
+    dataValue: logResponseBody && typeof data === "number" ? data : undefined,
   });
 
   return data;
@@ -193,6 +196,7 @@ const GetPlannedWorkoutsSchema = z.object({
 const GetCompletedActivitiesSchema = z.object({
   start_date: z.string().describe("Start date in ISO-8601 format (e.g., 2025-11-01)"),
   end_date: z.string().describe("End date in ISO-8601 format (e.g., 2025-12-06)"),
+  include_comments: z.boolean().optional(),
 });
 
 const CreateWorkoutSchema = z.object({
@@ -273,7 +277,7 @@ const TOOLS = [
   {
     name: "get_completed_activities",
     description:
-      "List completed activities within a date range with summary metrics including power, heart rate, training load, and zone distribution.",
+      "List completed activities within a date range with summary metrics. Set include_comments to true when reading post-workout feedback in the Notes/Comments section.",
     inputSchema: {
       type: "object",
       properties: {
@@ -284,6 +288,10 @@ const TOOLS = [
         end_date: {
           type: "string",
           description: "End date in ISO-8601 format (e.g., 2025-12-06)",
+        },
+        include_comments: {
+          type: "boolean",
+          description: "Fetch activity notes and comments from Intervals.icu. Omit for metrics-only queries.",
         },
       },
       required: ["start_date", "end_date"],
@@ -726,6 +734,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
         return result;
       });
+
+      if (parsed.include_comments) {
+        for (const activity of formattedActivities) {
+          try {
+            const messages = await intervalsApiRequest(`/activity/${encodeURIComponent(activity.id)}/messages`);
+            if (!Array.isArray(messages)) {
+              throw new Error("Expected an array of activity comments");
+            }
+            activity.comments = messages.filter(message => !message.deleted).map(message => ({
+              id: message.id,
+              athlete_id: message.athlete_id,
+              name: message.name,
+              created: message.created,
+              type: message.type,
+              content: message.content,
+              attachment_url: message.attachment_url,
+              attachment_mime_type: message.attachment_mime_type,
+            }));
+          } catch (error) {
+            activity.comments_error = error instanceof Error ? error.message : String(error);
+          }
+        }
+      }
 
       return {
         content: [
